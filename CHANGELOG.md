@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.19
+
+- No changes. This release only checks that updates install.
+
 ## 0.3.18
 
 - Printing now prints each page exactly as the page editor shows it. Before, it printed the engine's own picture of the page, so typed text came out in other fonts and at other margins than in the document.
