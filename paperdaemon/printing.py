@@ -1,7 +1,14 @@
 """PRINTING A NOTEBOOK'S PAGES (11-23, the maintainer: Ctrl+P in the page editor; the printers Windows has; this page,
 a range or the whole notebook; a size -- fill, fit, actual size; how many sheets it comes to, said before printing).
-Each page is drawn by PaperDaemon's renderer, the whole page as the tablet draws it, one pixel a page unit, and
-printed through Windows' own printing (the spooler and GDI, called directly: no other program is driven to do it).
+Each page is drawn by the page editor, exactly as it shows it (11-29: the engine's own picture of a page set its typed text
+in its frame, not the tablet's screen -- "NOT the faces in the document, and it is NOT in the same margins"): the editor,
+off screen, hands the engine the page a screen at a time (part()), put together here (page_image()), and it is printed
+through Windows' own printing (the spooler and GDI, called directly: no other program is driven to do it).
+
+A PAGE LONGER THAN ITS SHEET IS BROKEN IN A GAP (11-29, the user: "break pages only where there is a vertical space
+between strokes, charts, pictures, etc, only dividing when it must"): each sheet takes as much of the page as fits, and
+ends at the lowest blank band of rows inside that -- cut through the band's middle -- or, with no band in its lower three
+quarters, where it must.
 
 THE SIZES, every piece centered on its sheet (the maintainer: "If its small, fill should also center the print"):
   fill    the page fills the sheet -- a page of one tablet screen covers the printable area, its edges trimmed where the
@@ -11,7 +18,6 @@ THE SIZES, every piece centered on its sheet (the maintainer: "If its small, fil
 import ctypes
 import math
 import os
-import tempfile
 from ctypes import wintypes
 
 SIZES = ("fill", "fit", "actual")
@@ -20,6 +26,9 @@ PRINTER_ENUM_LOCAL, PRINTER_ENUM_CONNECTIONS = 0x2, 0x4
 HORZRES, VERTRES, LOGPIXELSX = 8, 10, 88
 HALFTONE, SRCCOPY, DIB_RGB_COLORS = 4, 0x00CC0020, 0
 SLIVER = 0.02                                     # a piece this much past a sheet stays on it, shrunk a little
+BLANK = 250                                       # a row whose every pixel is at least this light in each channel is blank
+GAP_FROM = 0.25                                   # a sheet ends in a gap no higher than this share of what it could hold
+PRINT_K = 2                                       # the editor draws a page for printing at 2 pixels a page unit
 
 
 class _DOCINFO(ctypes.Structure):
@@ -91,50 +100,131 @@ def paper(printer):
         gdi.DeleteDC(ic)
 
 
-def _rows(height, rows):
-    """[(top, bottom)] cutting `height` into pieces of `rows`, a sliver at the end kept on the last."""
+def _rows(height, rows, blank=None):
+    """[(top, bottom)] cutting `height` into pieces of at most `rows`, a sliver at the end kept on the last. `blank`: a
+    flag a row (blank_rows) -- each piece then ends in the middle of the lowest blank band that fits in it, no higher
+    than GAP_FROM of `rows` down, and only where none does at `rows`."""
     out, top = [], 0
     while top < height:
         bottom = min(height, int(round(top + rows)))
         if height - bottom <= rows * SLIVER:
             bottom = height
+        elif blank is not None and not blank[bottom - 1:bottom + 1].all():
+            low = top + int(rows * GAP_FROM)
+            k = bottom - 1
+            while k > low and not blank[k]:
+                k -= 1
+            if k > low:                                   # the band's middle: as much of the gap above as below
+                b0 = k
+                while b0 > top and blank[b0 - 1]:
+                    b0 -= 1
+                bottom = (b0 + k + 1) // 2 if k + 1 < bottom else (b0 + bottom) // 2
+                bottom = max(bottom, top + 1)
         out.append((top, bottom))
         top = bottom
     return out
 
 
-def cuts(width, height, size, pw, ph, dpi):
-    """A page picture `width` x `height` on a sheet of printable `pw` x `ph` device pixels at `dpi` -> [(top, bottom,
-    scale, cover)], one a sheet: the rows of the picture it holds, device pixels a picture pixel, and whether it covers
-    the sheet (its edges trimmed) rather than fitting inside it."""
+def blank_rows(im):
+    """A PIL picture -> [bool] a row: whether every pixel of it is blank paper (BLANK)."""
+    import numpy as np
+    a = np.asarray(im.convert("RGB"))
+    return (a.min(axis=2) >= BLANK).all(axis=1)
+
+
+def cuts(width, height, size, pw, ph, dpi, blank=None, k=1.0):
+    """A page picture `width` x `height` (`k` pixels a page unit) on a sheet of printable `pw` x `ph` device pixels at
+    `dpi` -> [(top, bottom, scale, cover)], one a sheet: the rows of the picture it holds, device pixels a picture pixel,
+    and whether it covers the sheet (its edges trimmed) rather than fitting inside it. `blank` (blank_rows): a long page
+    broken in its gaps."""
     if size == "fit":
         return [(0, height, min(pw / float(width), ph / float(height)), False)]
     if size == "actual":
-        s = min(dpi / TABLET_DPI, pw / float(width))
+        s = min(dpi / (TABLET_DPI * k), pw / float(width))
         rows = ph / s
         if height <= rows * (1 + SLIVER):
             return [(0, height, min(s, ph / float(height)), False)]
-        return [(a, b, min(s, ph / float(b - a)), False) for a, b in _rows(height, rows)]
+        return [(a, b, min(s, ph / float(b - a)), False) for a, b in _rows(height, rows, blank)]
     # fill
     if height <= width * 4.0 / 3.0 * (1 + SLIVER):      # a page of one tablet screen covers the sheet
         return [(0, height, max(pw / float(width), ph / float(height)), True)]
     s = pw / float(width)
-    return [(a, b, min(s, ph / float(b - a)), False) for a, b in _rows(height, ph / s)]
+    return [(a, b, min(s, ph / float(b - a)), False) for a, b in _rows(height, ph / s, blank)]
 
 
-def plan(doc, pages, printer, size):
-    """How many sheets printing `pages` of `doc` on `printer` at `size` comes to -> {"sheets", "per_page"}."""
-    from .pipeline.page import render as R
+# ---------------------------------------------------------------- the pages as the editor drew them
+def _job_dir(job):
+    from . import paths
+    job = str(job or "")
+    if not job or len(job) > 24 or not job.isalnum():
+        raise PrintError("no print job")
+    return os.path.join(paths.sub("cache", "print"), job)
+
+
+def part(doc, page, job, k, parts, height, data):
+    """A screen of page `page` as the editor drew it for print job `job`: the k-th of `parts`, the page `height` pixels
+    tall in all (the last screen cut to it)."""
+    import json
+    if not data or len(data) > 80_000_000 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise PrintError("a screen of the page is a PNG")
+    k, parts, height = int(k), int(parts), int(height)
+    if not (0 <= k < parts <= 400) or height < 1:
+        raise PrintError("not a screen of the page")
+    d = _job_dir(job)
+    os.makedirs(d, exist_ok=True)
+    _forget_old(os.path.dirname(d), keep=os.path.basename(d))
+    base = os.path.join(d, "%s-%d" % (doc, int(page)))
+    with open(base + "-%d.png" % k, "wb") as f:
+        f.write(data)
+    with open(base + ".json", "w", encoding="utf-8") as f:
+        json.dump({"parts": parts, "height": height}, f)
+
+
+def _forget_old(root, keep, hours=6):
+    """Print jobs left from before (a sheet closed without printing) go after `hours`."""
+    import shutil
+    import time
+    try:
+        for name in os.listdir(root):
+            p = os.path.join(root, name)
+            if name != keep and time.time() - os.path.getmtime(p) > hours * 3600:
+                shutil.rmtree(p, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def page_image(doc, page, job):
+    """Page `page` as the editor drew it for `job`: its screens one under the other, cut to its height -> PIL RGB."""
+    import json
+    from PIL import Image
+    base = os.path.join(_job_dir(job), "%s-%d" % (doc, int(page)))
+    try:
+        meta = json.load(open(base + ".json", encoding="utf-8"))
+        ims = [Image.open(base + "-%d.png" % k).convert("RGB") for k in range(int(meta["parts"]))]
+    except (OSError, ValueError, KeyError):
+        raise PrintError("page %d was not drawn for printing" % int(page))
+    w = ims[0].size[0]
+    out = Image.new("RGB", (w, int(meta["height"])), (255, 255, 255))
+    y = 0
+    for im in ims:
+        out.paste(im, (0, y))
+        y += im.size[1]
+    return out
+
+
+def plan(doc, pages, printer, size, job):
+    """How many sheets printing `pages` of `doc` (as the editor drew them for `job`) on `printer` at `size` comes to ->
+    {"sheets", "per_page"}."""
     size = size if size in SIZES else "fill"
     pw, ph, dpi = paper(printer)
     per = []
     for n in pages:
-        w, h = R.frame_size(doc, n)
-        per.append(len(cuts(w, h, size, pw, ph, dpi)))
+        im = page_image(doc, n, job)
+        per.append(len(cuts(im.size[0], im.size[1], size, pw, ph, dpi, blank_rows(im), PRINT_K)))
     return {"sheets": sum(per), "per_page": per}
 
 
-def _print_images(images, printer, title, size="fill", output=None):
+def _print_images(images, printer, title, size="fill", output=None, k=1.0):
     """PIL pictures printed on `printer` at `size`, each on its sheets (cuts), every piece centered, as one print job
     named `title` (`output`: a file the printer writes to instead -- a check through Microsoft Print to PDF)."""
     gdi = _gdi()
@@ -152,7 +242,7 @@ def _print_images(images, printer, title, size="fill", output=None):
             for im in images:
                 im = im.convert("RGB")
                 w, h = im.size
-                for top, bottom, scale, cover in cuts(w, h, size, pw, ph, dpi):
+                for top, bottom, scale, cover in cuts(w, h, size, pw, ph, dpi, blank_rows(im), k):
                     part = im.crop((0, top, w, bottom))
                     if cover:                              # the sheet covered: what runs past it, trimmed evenly
                         cw, ch = min(w, int(math.floor(pw / scale))), min(bottom - top, int(math.floor(ph / scale)))
@@ -194,26 +284,18 @@ def _check(doc, pages, printer):
     return pages
 
 
-def check_plan(doc, pages, printer, size):
+def check_plan(doc, pages, printer, size, job=None):
     """plan(), its pages and printer checked first."""
-    return plan(doc, _check(doc, pages, printer), printer, size)
+    return plan(doc, _check(doc, pages, printer), printer, size, job)
 
 
-def print_pages(doc, pages, printer, size="fill", title=None, output=None):
-    """Pages `pages` (numbers from 1) of `doc` printed on `printer` at `size` -> {"pages": n, "sheets": m}. Each page
-    drawn whole by PaperDaemon's renderer, one pixel a page unit."""
-    from PIL import Image
-    from .pipeline.page import render as R
+def print_pages(doc, pages, printer, size="fill", title=None, output=None, job=None):
+    """Pages `pages` (numbers from 1) of `doc` printed on `printer` at `size` -> {"pages": n, "sheets": m}: each page as
+    the editor drew it for `job` (page_image)."""
     pages = _check(doc, pages, printer)
     size = size if size in SIZES else "fill"
-    images = []
-    with tempfile.TemporaryDirectory(prefix="pd-print-") as tmp:
-        for n in pages:
-            out = os.path.join(tmp, "page-%d.png" % n)
-            R.render(doc, n, out, blank_ok=True)
-            with Image.open(out) as im:
-                images.append(im.convert("RGB"))
+    images = [page_image(doc, n, job) for n in pages]
     if title is None:
         from .remarkable import library
         title = str((library.items().get(doc) or {}).get("visibleName") or "PaperDaemon")
-    return {"pages": len(pages), "sheets": _print_images(images, printer, title, size, output)}
+    return {"pages": len(pages), "sheets": _print_images(images, printer, title, size, output, PRINT_K)}

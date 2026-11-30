@@ -323,6 +323,7 @@
   <string name="print.go">Drucken</string>
   <string name="print.busy">Wird gedruckt…</string>
   <string name="print.sent">An den Drucker gesendet.</string>
+  <string name="print.failed">Eine Seite konnte nicht für den Druck gezeichnet werden.</string>
   <string name="print.none">In Windows ist kein Drucker eingerichtet.</string>
   <string name="print.bad_pages">Wähle Seiten von 1 bis {n}.</string>
   <string name="print.page">Seitenzahl</string>

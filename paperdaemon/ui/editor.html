@@ -236,7 +236,12 @@ span.lname { cursor: default; }
   window.pdPts = list => Pts.from(list);                      // (points made the way the page holds them, for a look from outside)
   // A THUMBNAIL (#...&thumb=W, the window's page pictures): the page drawn once, W wide, the top of it in a 3:4 card as
   // the tablet shows its thumbnails, by the same renderer, and handed to the window (drawThumb); nothing saved
-  const THUMB_W = Number(new URLSearchParams(location.hash.slice(1)).get("thumb")) || 0;
+  // A PAGE TO PRINT (#...&print=K&job=J): drawn as here, K pixels a page unit, a screen at a time from its top to its end,
+  // each screen handed to the engine (print-part) for the print job J -- what prints is what the editor shows. Drawn the
+  // way a thumbnail is (nothing to edit, nothing saved), so it takes THUMB_W's path with a width of its own
+  const PRINT_K = Number(new URLSearchParams(location.hash.slice(1)).get("print")) || 0;
+  const PRINT_JOB = new URLSearchParams(location.hash.slice(1)).get("job") || "";
+  const THUMB_W = PRINT_K ? 1 : Number(new URLSearchParams(location.hash.slice(1)).get("thumb")) || 0;
   let thumbHold = !!THUMB_W;                                  // until everything under the ink is in: no drawing
   // THE MIRROR'S PAGES (#...&view=1): the same editor with its edit controls stripped -- no tools in the bar, nothing
   // drawn, erased, typed, pasted or dropped, nothing saved; scrolling, zooming and the page coming in as the tablet
@@ -3666,7 +3671,7 @@ span.lname { cursor: default; }
   let shownDirty = true;
   function layout() {
     if (THUMB_W) {                                            // a thumbnail: its own size, one pixel a pixel
-      vpW = THUMB_W; vpH = Math.round(THUMB_W * 4 / 3); dpr = 1;
+      vpW = PRINT_K ? Math.round(screenW() * PRINT_K) : THUMB_W; vpH = Math.round(vpW * 4 / 3); dpr = 1;
       vp.style.width = vpW + "px"; vp.style.height = vpH + "px";
       cv.width = vpW; cv.height = vpH; cv.style.width = vpW + "px"; cv.style.height = vpH + "px";
       rebuild(); return;
@@ -4711,7 +4716,17 @@ span.lname { cursor: default; }
         const a = n("#print-from"), b = n("#print-to");
         return ok(a) && ok(b) && a <= b ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : null;
       };
-      // THE COUNT: asked of the engine (the pages' own lengths, the printer's paper, the size) each time a choice changes
+      // THE PAGES DRAWN AS HERE, once each while the sheet is open (PD.drawPrint: this editor off screen, a page at a
+      // time), for the count and the print alike: the engine puts each page's screens together and breaks it into sheets
+      const job = Math.random().toString(36).slice(2, 12), drawn = new Map();
+      const drawPages = async want => {
+        for (const n of want) {
+          if (!drawn.has(n)) drawn.set(n, W.drawPrint(BASE, DOC, n, 2, job));
+          const got = await drawn.get(n);
+          if (!got || !got.ok) { drawn.delete(n); throw new Error((got && got.why) || t("print.failed")); }
+        }
+      };
+      // THE COUNT: asked of the engine (the pages as drawn, the printer's paper, the size) each time a choice changes
       const count = $d(".print-count");
       let asked = 0, countTimer = 0;
       const recount = () => {
@@ -4722,9 +4737,11 @@ span.lname { cursor: default; }
           if (!want) { count.textContent = t("print.bad_pages").replace("{n}", total); return; }
           count.textContent = "…";
           try {
+            await drawPages(want);
+            if (n !== asked) return;
             const r = await fetch("/api/v1" + BASE + "/library/" + encodeURIComponent(DOC) + "/print-plan", { method: "POST",
               headers: Object.assign({ "Content-Type": "application/json" }, H),
-              body: JSON.stringify({ pages: want, printer: $d("#print-printer").value, size: $d("#print-size").value }) });
+              body: JSON.stringify({ pages: want, printer: $d("#print-printer").value, size: $d("#print-size").value, job }) });
             const d = await r.json();
             if (n !== asked) return;
             if (!r.ok || d.error) { count.textContent = d.error || ""; return; }
@@ -4744,9 +4761,10 @@ span.lname { cursor: default; }
         if (!want) { msg.textContent = t("print.bad_pages").replace("{n}", total); return; }
         msg.textContent = ""; b.disabled = true; b.setAttribute("aria-busy", "true"); b.textContent = t("print.busy");
         try {
+          await drawPages(want);
           const r = await fetch("/api/v1" + BASE + "/library/" + encodeURIComponent(DOC) + "/print", { method: "POST",
             headers: Object.assign({ "Content-Type": "application/json" }, H),
-            body: JSON.stringify({ pages: want, printer: $d("#print-printer").value, size: $d("#print-size").value }) });
+            body: JSON.stringify({ pages: want, printer: $d("#print-printer").value, size: $d("#print-size").value, job }) });
           const d = await r.json();
           if (!r.ok || d.error) throw new Error(d.error || ("HTTP " + r.status));
           dlg.close();
@@ -8446,7 +8464,7 @@ span.lname { cursor: default; }
   const uidsOf = Ls => Ls.map(ls => { const u = new Float64Array(ls.length); for (let j = 0; j < ls.length; j++) u[j] = ls[j].itemId[1]; return u; });
   const lineFromFile = ln => {
     const L = lineIn(ln);
-    if (ln.id) { mirrorIds.set(L.itemId[1], ln.id); L.fileGroup = MIRROR && ln.group || null; }
+    if (ln.id) { mirrorIds.set(L.itemId[1], ln.id); L.fileGroup = MIRROR && ln.group || null; if (PRINT_K) L.by = ln.id[0]; }
     return L;
   };
   function textIn(tx) {
@@ -8457,6 +8475,7 @@ span.lname { cursor: default; }
   function fromScene(sc, later) {                             // (later: the strokes come in a frame at a time -- inkFrame -- the layers empty for now)
     edgesKey = null; edgesUntil = 0;                           // (a page opened: its first view is not a move)
     page.paperSize = sc.paperSize || [1620, 2160];
+    if (sc.notes) page.notesBy = new Set(sc.notes);            // (the authors PaperDaemon's notes are under: a print leaves them out)
     page.source = sc.source || null;                           // "pdf" or "epub": a page of a PDF or a book
     page.zoom = sc.zoom || "bestFit";                           // how the tablet fits it on the screen (screenW)
     // the daemon's layer is shown and marked: his notes are written there, and the user may draw there too and keep it
@@ -8982,6 +9001,7 @@ span.lname { cursor: default; }
   // THE THUMBNAIL: everything under the ink in (template, the book's page, placed pictures, the faces), then the page
   // drawn once and handed to the window as WebP
   async function drawThumb() {
+    if (PRINT_K) { drawPrint(); return; }
     try {
       await Promise.all([loadTemplate(), loadSource()]);
       for (let i = 0; i < 400 && page.images.some(im => pictures.has(im.name) && pictures.get(im.name) === null); i++)
@@ -8994,6 +9014,39 @@ span.lname { cursor: default; }
       const blob = s ? await new Promise(r => out.toBlob(r, "image/webp", 0.9)) : null;
       window.parent.postMessage({ pd: "thumb-done", ok: !!blob, blob }, location.origin);
     } catch (e) { window.parent.postMessage({ pd: "thumb-done", ok: false, why: String(e) }, location.origin); }
+  }
+  async function drawPrint() {                                // the page a screen at a time, each to the engine; then said to the window
+    const done = got => window.parent.postMessage(Object.assign({ pd: "print-done" }, got), location.origin);
+    try {
+      await Promise.all([loadTemplate(), loadSource()]);
+      for (let i = 0; i < 400 && page.images.some(im => pictures.has(im.name) && pictures.get(im.name) === null); i++)
+        await new Promise(r => setTimeout(r, 25));
+      // WITHOUT PAPERDAEMON'S NOTES: no stroke under their authors, no old Daemon layer
+      const by = page.notesBy || new Set();
+      for (const Ly of page.layers) { if (Ly.daemon) Ly.visible = false; Ly.lines = Ly.lines.filter(L => !by.has(L.by)); }
+      inkFoot = null;
+      thumbHold = false; layout();
+      if (document.fonts.status !== "loaded") { await document.fonts.ready; rebuild(); }
+      // DOWN TO THE PAGE'S END: its paper, and past it whatever is written, typed or placed lower
+      const sw = screenW(), sh = sw * 4 / 3;
+      let foot = Math.max(footOf(), page.paperSize[1]);
+      for (const im of page.images) for (const q of im.quad) foot = Math.max(foot, Number(q[1]) || 0);
+      if (foot > page.paperSize[1]) foot += 60;                // (room under what is lowest: a stroke's own width, a line's descenders)
+      const parts = Math.max(1, Math.ceil(foot / sh - 1e-6)), height = Math.round(foot * PRINT_K);
+      const out = document.createElement("canvas");
+      for (let k = 0; k < parts; k++) {
+        view.zoom = 1; view.cx = 0; view.top = k * sh; rebuild();
+        const shot = await shownNow();
+        if (!shot) throw new Error("the page could not be drawn");
+        out.width = shot.width; out.height = shot.height; out.getContext("2d").putImageData(shot, 0, 0);
+        const blob = await new Promise(r => out.toBlob(r, "image/png"));
+        const r = await fetch("/api/v1" + BASE + "/library/" + encodeURIComponent(DOC) + "/print-part/" + PAGE + "?job=" + encodeURIComponent(PRINT_JOB) +
+                              "&part=" + k + "&parts=" + parts + "&height=" + height,
+          { method: "PUT", body: blob, headers: { Authorization: "Bearer " + token(), "Content-Type": "image/png" } });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || ("HTTP " + r.status));
+      }
+      done({ ok: true, parts });
+    } catch (e) { done({ ok: false, why: String(e && e.message || e) }); }
   }
   // A PAGE'S STROKES COME IN A FRAME AT A TIME, so the page shows at once and its strokes are seen coming in -- never a
   // picture of the page in its place: read, made, put on the card and drawn as many as INK_MS holds, in the page's
@@ -9080,7 +9133,7 @@ span.lname { cursor: default; }
       if (!headShown) { loadTemplate(); loadSource().then(loadLinks); }   // (shown with the page's head already)
     } catch (e) {
       await gpuReady;                                         // (whatever happened, the card's answer first: nothing is drawn before it)
-      if (THUMB_W) { window.parent.postMessage({ pd: "thumb-done", ok: false, why: e.message }, location.origin); return; }
+      if (THUMB_W) { window.parent.postMessage({ pd: PRINT_K ? "print-done" : "thumb-done", ok: false, why: e.message }, location.origin); return; }
       note.textContent = "This page could not be read: " + e.message;
     }
     paintControls(); layout();

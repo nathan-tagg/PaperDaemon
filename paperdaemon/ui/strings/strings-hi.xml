@@ -323,6 +323,7 @@
   <string name="print.go">प्रिंट</string>
   <string name="print.busy">प्रिंट हो रहा है…</string>
   <string name="print.sent">प्रिंटर को भेज दिया गया।</string>
+  <string name="print.failed">छपाई के लिए एक पेज नहीं बनाया जा सका।</string>
   <string name="print.none">Windows में कोई प्रिंटर सेट नहीं है।</string>
   <string name="print.bad_pages">1 से {n} तक के पेज चुनें।</string>
   <string name="print.page">पेज नंबर</string>

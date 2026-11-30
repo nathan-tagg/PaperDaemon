@@ -322,6 +322,7 @@
   <string name="print.go">Imprimir</string>
   <string name="print.busy">Imprimindo…</string>
   <string name="print.sent">Enviado para a impressora.</string>
+  <string name="print.failed">Não foi possível desenhar uma página para imprimir.</string>
   <string name="print.none">O Windows não tem nenhuma impressora configurada.</string>
   <string name="print.bad_pages">Escolha páginas de 1 a {n}.</string>
   <string name="print.page">Número da página</string>

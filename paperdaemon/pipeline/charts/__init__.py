@@ -1567,6 +1567,100 @@ def _wrap2(s, n):
     return s[:cut], s[cut + 1:]
 
 
+def _wrap_lines(s, n):
+    """Split a label onto as many lines of at most n characters as it needs, breaking on spaces; a word
+    longer than a line is cut. A table cell grows to hold them all (_table_vl)."""
+    import textwrap
+    s = " ".join((s or "").split())
+    return textwrap.wrap(s, max(1, n), break_long_words=True, break_on_hyphens=False) or [""]
+
+
+def _table_vl(spec, cfg, schema):
+    """A table laid out HERE, cell by cell, and handed to Vega as rectangles and lines of text at fixed spots.
+
+    EVERY ENTRY STAYS IN ITS CELL. This used to wrap an entry onto at most two lines (_wrap2) and print the whole
+    rest of it on the second: a cell of 180 characters ran a single line across its neighbors, straight through
+    their text, and out past the table's right edge, which widened the picture and shrank everything in it (a job
+    comparison of two offers came out unreadable). Now an entry takes as many lines as it needs, and its row
+    grows to hold the tallest cell in it.
+
+    COLUMNS ARE AS WIDE AS THEY NEED. Equal columns gave a column of short row labels as much room as two columns
+    of sentences. A column whose longest entry fits in an equal share gets just that; the columns that need more
+    share what is left equally.
+    """
+    cols = [("" if c is None else str(c)) for c in spec["columns"]]
+    rows = [[("" if v is None else str(v)) for v in row] + [""] * (len(cols) - len(row)) for row in spec["rows"]]
+    W = float(WIDTH - 92)                               # the outer border's half-width inside the picture
+    n = max(1, len(cols))
+    # THE TYPE FITS THE TABLE. At a fixed 16 px, a table of two columns of short words across the whole width
+    # comes out smaller than the typed text above it. The widest entry sets it (to 3/4 of its column), up to
+    # 28 px for a short table, back down to 16 as the rows run past a dozen.
+    longest = max([len(v) for row in rows for v in row] + [len(c) for c in cols] + [1])
+    fs = 0.75 * W / n / (0.5 * longest)
+    fs = max(16.0, min(fs, 28.0, 28.0 * 12.0 / max(12.0, len(rows) + 1.0)))
+    cw = 0.52 * fs                                      # a character of the house face (measured 0.47), with room to spare
+    pad = 10.0                                          # inside a cell, left and right
+    need = [max([len(c) for c in [cols[i]] + [row[i] for row in rows]] + [1]) * cw + 2 * pad for i in range(n)]
+    # water-fill: the columns that fit in an equal share of what is left take what they need, in turn
+    widths, left, todo = [0.0] * n, W, set(range(n))
+    while todo:
+        share = left / len(todo)
+        small = [i for i in todo if need[i] <= share]
+        if not small:
+            for i in todo:
+                widths[i] = share
+            break
+        for i in small:
+            widths[i] = need[i]
+            left -= need[i]
+            todo.discard(i)
+    if sum(widths) < W:                                 # all of them fit: spread the room left over evenly
+        extra = (W - sum(widths)) / n
+        widths = [w + extra for w in widths]
+    xs = [0.0]
+    for w in widths:
+        xs.append(xs[-1] + w)
+    per = [max(4, int((w - 2 * pad) / cw)) for w in widths]
+    lines = [[_wrap_lines(c, per[i]) for i, c in enumerate(cols)]] + \
+            [[_wrap_lines(v, per[i]) for i, v in enumerate(row)] for row in rows]
+    # a column that never wraps is centered; one holding sentences reads from the left
+    wraps = [any(len(r[i]) > 1 for r in lines[1:]) for i in range(n)]
+    lh = 1.25 * fs
+    cells, texts, y = [], [], 0.0
+    for r, row in enumerate(lines):
+        head = 1 if r == 0 else 0
+        rh = max(len(c) for c in row) * lh + 1.3 * fs
+        for i, cell in enumerate(row):
+            cells.append({"x": xs[i], "x2": xs[i + 1], "y": y, "y2": y + rh, "head": head})
+            top = y + rh / 2 - len(cell) * lh / 2
+            left_aligned = wraps[i] and not head
+            for k, line in enumerate(cell):
+                if line:
+                    texts.append({"x": xs[i] + pad if left_aligned else (xs[i] + xs[i + 1]) / 2,
+                                  "y": top + (k + 0.5) * lh, "t": line, "head": head,
+                                  "a": "left" if left_aligned else "center"})
+        y += rh
+    H = y
+    X = {"type": "quantitative", "axis": None, "scale": {"domain": [0, W], "nice": False, "zero": False}}
+    Y = {"type": "quantitative", "axis": None,
+         "scale": {"domain": [0, H], "nice": False, "zero": False, "reverse": True}}
+    text_layers = [{"data": {"values": [t for t in texts if t["head"] == head and t["a"] == a]},
+                    "mark": dict({"type": "text", "fontSize": round(fs), "font": FONT, "color": "black",
+                                  "align": a, "baseline": "middle"}, **({"fontWeight": "bold"} if head else {})),
+                    "encoding": {"x": dict(X, field="x"), "y": dict(Y, field="y"),
+                                 "text": {"field": "t", "type": "nominal"}}}
+                   for head in (0, 1) for a in ("left", "center")]
+    return {"$schema": schema, "title": spec.get("title", ""), "width": W, "height": H,
+            "layer": [{"data": {"values": cells},
+                       "mark": {"type": "rect", "stroke": "black", "strokeWidth": 1.5},
+                       "encoding": {"x": dict(X, field="x"), "x2": {"field": "x2"},
+                                    "y": dict(Y, field="y"), "y2": {"field": "y2"},
+                                    "color": {"field": "head", "type": "quantitative", "legend": None,
+                                              "scale": {"domain": [0, 1], "range": ["#FFFFFF", "#D9D9D9"]}}}}]
+                     + [l for l in text_layers if l["data"]["values"]],
+            "config": dict(cfg, view={"stroke": None})}
+
+
 def _candle_vl(spec, cfg, schema):
     """Open-high-low-close. A wick from low to high, a body from open to close, hollow when it
     closed up and solid when it closed down -- the convention that survives having no color."""
@@ -4189,46 +4283,7 @@ def _grid_vl(spec):
     blank = {"labelColor": "black", "domain": False, "ticks": False, "labelFontSize": 15,
              "labelLimit": 0, "grid": False, "title": None}
     if spec["type"] == "table":
-        cols, rows = spec["columns"], spec["rows"]
-        # THE TYPE FITS THE TABLE. At a fixed 16 px, a table of two columns of short words across
-        # the whole width comes out smaller than the typed text above it. The widest entry sets
-        # it (to 3/4 of its column), up to 28 px for a short table, back down to 16 as the rows
-        # run past a dozen.
-        longest = max([len(str(v)) for row in rows for v in row] + [len(str(c)) for c in cols] + [1])
-        fs = 0.75 * (WIDTH - 90) / max(1, len(cols)) / (0.5 * longest)
-        fs = max(16.0, min(fs, 28.0, 28.0 * 12.0 / max(12.0, len(rows) + 1.0)))
-        # AN ENTRY LONGER THAN ITS COLUMN GOES ON TWO LINES in its cell (a row is 2.75 lines tall): at the smallest
-        # size, eight columns, "Set table, Recycling" ran out of its cell and was cut to "Set table, Recyclin"
-        per_line = max(4, int(((WIDTH - 90) / max(1, len(cols)) - 16) / (0.56 * fs)))
-        cells = []
-        for r, row in enumerate(rows):
-            for c, val in enumerate(row):
-                a, b = _wrap2("" if val is None else str(val), per_line)
-                cells.append({"col": cols[c], "row": r, "v": a, "b": b, "head": 0})
-        for c, name in enumerate(cols):                 # the header, as row -1
-            a, b = _wrap2(str(name), per_line)
-            cells.append({"col": name, "row": -1, "v": a, "b": b, "head": 1})
-        h = 2.75 * fs * (len(rows) + 1) + 40
-        # each line its own text: a one-line entry on the cell's middle, a two-line one's lines either side of it
-        texts = [{"transform": [{"filter": "datum.head == %d && %s" % (head, test)}],
-                  "mark": dict({"type": "text", "fontSize": round(fs), "font": FONT, "color": "black", "dy": dy},
-                               **({"fontWeight": "bold"} if head else {})),
-                  "encoding": {"text": {"field": field, "type": "nominal"}}}
-                 for head in (0, 1)
-                 for field, test, dy in (("v", "datum.b == ''", 0), ("v", "datum.b != ''", -0.6 * fs),
-                                         ("b", "datum.b != ''", 0.6 * fs))]
-        return {"$schema": schema, "title": spec.get("title", ""),
-                "width": WIDTH - 90, "height": h, "data": {"values": cells},
-                "layer": [
-                    {"mark": {"type": "rect", "stroke": "black", "strokeWidth": 1.5},
-                     "encoding": {"color": {"field": "head", "type": "quantitative", "legend": None,
-                                            "scale": {"domain": [0, 1],
-                                                      "range": ["#FFFFFF", "#D9D9D9"]}}}}] + texts,
-                "encoding": {
-                    "x": {"field": "col", "type": "nominal", "sort": cols, "axis": None},
-                    "y": {"field": "row", "type": "ordinal",
-                          "sort": list(range(-1, len(rows))), "axis": None}},
-                "config": cfg}
+        return _table_vl(spec, cfg, schema)
     # ---- calendar: a real month, drawn in pixels
     #
     # SUNDAY FIRST by default. Monday-first is the ISO convention and it is what the Python

@@ -331,6 +331,7 @@
   <string name="print.go">Печать</string>
   <string name="print.busy">Печатаю…</string>
   <string name="print.sent">Отправлено на принтер.</string>
+  <string name="print.failed">Не удалось нарисовать страницу для печати.</string>
   <string name="print.none">В Windows не настроен ни один принтер.</string>
   <string name="print.bad_pages">Выберите страницы с 1 по {n}.</string>
   <string name="print.page">Номер страницы</string>

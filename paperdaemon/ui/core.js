@@ -418,6 +418,28 @@
       document.body.append(fr);
     });
   }
+  // A PAGE TO PRINT, drawn by the editor as it shows it (#...&print=K&job=J): its screens handed to the engine one by one;
+  // -> {ok, parts} once the last is in. In the thumbnails' line, one page at a time
+  PD.drawPrint = (base, doc, page, k, job) => {
+    const run = thumbChain.then(() => new Promise(done => {
+      PD.holdCard();
+      const fr = document.createElement("iframe");
+      fr.setAttribute("aria-hidden", "true"); fr.tabIndex = -1;
+      fr.style.cssText = "position:fixed;left:-20000px;top:0;border:0;pointer-events:none;width:400px;height:533px";
+      let over = false;
+      const end = got => {
+        if (over) return; over = true;
+        window.removeEventListener("message", on); fr.remove(); done(got);
+      };
+      const on = e => { if (e.source === fr.contentWindow && e.data && e.data.pd === "print-done") end(e.data); };
+      window.addEventListener("message", on);
+      fr.src = "/ui/editor.html#doc=" + encodeURIComponent(doc) + "&page=" + page + "&base=" + encodeURIComponent(base) +
+               "&print=" + k + "&job=" + encodeURIComponent(job);
+      document.body.append(fr);
+    }));
+    thumbChain = run.catch(() => false);
+    return run;
+  };
   PD.drawThumb = (base, doc, page, size, stamp = "", stale = () => false) => {
     const key = [base, doc, page, size].join("|");
     // ASKED AGAIN, DRAWN ONCE, FOR WHOEVER IS STILL LOOKING: a library painted anew (as it is while the tablet syncs)

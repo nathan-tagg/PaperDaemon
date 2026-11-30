@@ -323,6 +323,7 @@
   <string name="print.go">پرنٹ</string>
   <string name="print.busy">پرنٹ ہو رہا ہے…</string>
   <string name="print.sent">پرنٹر کو بھیج دیا گیا۔</string>
+  <string name="print.failed">پرنٹ کے لیے ایک صفحہ نہیں بنایا جا سکا۔</string>
   <string name="print.none">Windows میں کوئی پرنٹر سیٹ نہیں ہے۔</string>
   <string name="print.bad_pages">1 سے {n} تک صفحات چنیں۔</string>
   <string name="print.page">صفحہ نمبر</string>

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.18
+
+- Printing now prints each page exactly as the page editor shows it. Before, it printed the engine's own picture of the page, so typed text came out in other fonts and at other margins than in the document.
+- A page longer than one sheet is split only in empty space between things: strokes, text, charts, pictures. Each sheet ends in the middle of the lowest gap that fits on it. A page is cut through its content only when no gap falls in the lower three quarters of a sheet.
+- PaperDaemon's notes are left out of prints, as they were meant to be.
+
 ## 0.3.17
 
 - Pictures can be stacked. Right-click a selected picture in the page editor for Bring to front, Bring forward, Send backward and Send to back (or Ctrl+Shift+], Ctrl+], Ctrl+[ and Ctrl+Shift+[). A picture moves among the pictures of its own layer, and the tablet shows the same order. Typed text is always drawn over pictures, on the tablet too, so a picture can't go behind or in front of it.

@@ -322,6 +322,7 @@
   <string name="print.go">Print</string>
   <string name="print.busy">Printing…</string>
   <string name="print.sent">Sent to the printer.</string>
+  <string name="print.failed">A page could not be drawn for printing.</string>
   <string name="print.none">Windows has no printer set up.</string>
   <string name="print.bad_pages">Choose pages from 1 to {n}.</string>
   <string name="print.page">Page number</string>

@@ -323,6 +323,7 @@
   <string name="print.go">طباعة</string>
   <string name="print.busy">جارٍ الطباعة…</string>
   <string name="print.sent">أُرسلت إلى الطابعة.</string>
+  <string name="print.failed">تعذّر رسم إحدى الصفحات للطباعة.</string>
   <string name="print.none">لا توجد طابعة معدّة في Windows.</string>
   <string name="print.bad_pages">اختر صفحات من 1 إلى {n}.</string>
   <string name="print.page">رقم الصفحة</string>

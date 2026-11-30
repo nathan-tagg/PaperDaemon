@@ -323,6 +323,7 @@
   <string name="print.go">인쇄</string>
   <string name="print.busy">인쇄 중…</string>
   <string name="print.sent">프린터로 보냈습니다.</string>
+  <string name="print.failed">인쇄할 페이지를 그리지 못했습니다.</string>
   <string name="print.none">Windows에 설정된 프린터가 없습니다.</string>
   <string name="print.bad_pages">1~{n} 페이지를 고르세요.</string>
   <string name="print.page">페이지 번호</string>

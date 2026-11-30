@@ -50,16 +50,47 @@ def test_trend_and_average_lines_are_worked_out_by_the_host(tmp_path):
             pass
 
 
-def test_a_table_entry_longer_than_its_column_goes_on_two_lines_in_its_cell(tmp_path):
-    # DF110: eight columns at the smallest size, and "Set table, Recycling" was cut to "Set table, Recyclin"
+def test_a_table_entry_longer_than_an_equal_column_is_not_cut(tmp_path):
+    # DF110: eight columns at the smallest size, and "Set table, Recycling" was cut to "Set table, Recyclin". Its
+    # column is now given the room it needs, taken from the columns of short words beside it.
     svg = tmp_path / "t.svg"
     spec = {"type": "table", "columns": ["Person", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
             "rows": [["Max", "Set table", "Set table", "Set table, Recycling", "Set table", "Set table", "", ""],
                      ["Ella", "Feed dog", "", "", "", "", "", ""]]}
     C.render(spec, png_path=str(tmp_path / "t.png"), svg_path=str(svg))
     shown = _texts(svg.read_text(encoding="utf-8"))
-    assert "Set table," in shown and "Recycling" in shown and "Set table, Recycling" not in shown
+    assert "Set table, Recycling" in shown or ("Set table," in shown and "Recycling" in shown)
     assert "Feed dog" in shown                            # what fits stays on one line
+    assert not any("Recyclin" == t for t in shown)
+
+
+def test_a_long_table_entry_takes_as_many_lines_as_it_needs_and_stays_in_its_cell():
+    # a job-offer comparison: entries of 180 characters were wrapped onto two lines, the second the whole rest of
+    # the entry, run straight across the next column and out past the table
+    long = ("Full package or lump sum (amount not given): movers, 30-60 days housing, home sale and purchase costs, "
+            "$3,000 incidentals, taxes covered; repay a prorated share if you leave within 24 months")
+    spec = {"type": "table", "columns": ["", "FEB", "Micron"],
+            "rows": [["Relocation", "None (stay in Springville or move at your own cost)", long],
+                     ["ESPP", "None", "Up to 15% of pay"]]}
+    vl = C.to_vegalite(spec)
+    rects = [v for l in vl["layer"] if l["mark"]["type"] == "rect" for v in l["data"]["values"]]
+    texts = [(l["mark"]["fontSize"], v) for l in vl["layer"] if l["mark"]["type"] == "text"
+             for v in l["data"]["values"]]
+    label = [v for _fs, v in texts if v["t"] == "Relocation"][0]
+    cell = max((r for r in rects if r["y"] <= label["y"] <= r["y2"]), key=lambda r: r["x2"])
+    mine = [v["t"] for _fs, v in sorted(texts, key=lambda t: t[1]["y"])
+            if cell["y"] <= v["y"] <= cell["y2"] and cell["x"] <= v["x"] <= cell["x2"]]
+    assert len(mine) >= 3 and " ".join(mine) == long
+    for fs, v in texts:
+        cell = [r for r in rects if r["y"] <= v["y"] <= r["y2"] and r["x"] <= v["x"] <= r["x2"]]
+        assert len(cell) == 1, v
+        r = cell[0]
+        width = len(v["t"]) * 0.47 * fs               # the house face's measured advance
+        if v["a"] == "left":
+            assert v["x"] + width <= r["x2"], v
+        else:
+            assert v["x"] - width / 2 >= r["x"] and v["x"] + width / 2 <= r["x2"], v
+    assert max(r["x2"] for r in rects) <= vl["width"] + 0.01
 
 
 def test_a_line_charts_markers_and_dashes_follow_the_series_order_and_one_line_has_no_key():

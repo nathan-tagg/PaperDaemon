@@ -30,3 +30,17 @@ never wider than the sheet, a longer page running on. Every piece smaller than i
 #### Scenario: A long page, filled
 - **WHEN** the user chooses Fill for a page written ten sheets long
 - **THEN** the sheet says "10 pages will be printed", and the last, shorter piece is centered on its sheet
+
+### Requirement: A page prints as the page editor draws it, broken only in a gap
+Each page SHALL be printed as the page editor draws it -- its typed text in the faces and at the margins the editor
+shows, its pictures and ink as there -- without PaperDaemon's notes. A page longer than its sheet SHALL be broken only
+where there is a blank band across it (between strokes, typed text, charts, pictures), each sheet ending in the middle
+of the lowest such band that fits on it, and through content only where no band falls in its lower three quarters.
+
+#### Scenario: Typed text
+- **WHEN** a page with typed text is printed
+- **THEN** its text is in the same faces and margins as in the page editor
+
+#### Scenario: A long page with a picture
+- **WHEN** a long page is printed and a sheet's full height would end inside a picture
+- **THEN** that sheet ends in the gap above the picture, and the picture prints whole on the next

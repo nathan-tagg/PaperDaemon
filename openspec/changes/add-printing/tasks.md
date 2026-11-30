@@ -7,4 +7,5 @@
   opened in a test window, an out-of-range page refused
 - [x] 1.5 The size (fill, fit, actual) and the sheet count line, every piece centered; checked through Microsoft Print
   to PDF and in a test window
+- [x] 1.7 Pages drawn by the page editor (its screens put together), notes left out; a long page broken in a gap
 - [ ] 1.6 A real print on the maintainer's printer, by him

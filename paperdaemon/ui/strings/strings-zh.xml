@@ -323,6 +323,7 @@
   <string name="print.go">打印</string>
   <string name="print.busy">正在打印…</string>
   <string name="print.sent">已发送到打印机。</string>
+  <string name="print.failed">无法绘制要打印的页面。</string>
   <string name="print.none">Windows 中没有设置打印机。</string>
   <string name="print.bad_pages">请选择第 1 到 {n} 页。</string>
   <string name="print.page">页码</string>

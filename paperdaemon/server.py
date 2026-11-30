@@ -2060,15 +2060,32 @@ def get_printers():
 @app.post(API + "/library/{doc}/print")
 async def post_library_print(doc: str, body: dict = Body(default={})):
     """Pages of a document printed (Ctrl+P in the page editor) -> {"pages", "sheets"}: body {"pages": [numbers from 1],
-    "printer": a name from /printers, "size": fill, fit or actual}."""
+    "printer": a name from /printers, "size": fill, fit or actual, "job": the print sheet's, under which the editor
+    handed in each page as it draws it (print-part)}."""
     from . import printing
     if not _doc_ok(doc):
         return _bad("not a document id")
     try:
         return await run_in_threadpool(printing.print_pages, doc, body.get("pages") or [], str(body.get("printer") or ""),
-                                       str(body.get("size") or "fill"))
+                                       str(body.get("size") or "fill"), None, None, str(body.get("job") or ""))
     except (printing.PrintError, ValueError, OSError) as ex:
         return _bad(str(ex)[:300])
+
+
+@app.put(API + "/library/{doc}/print-part/{page}")
+async def put_library_print_part(doc: str, page: int, request: Request, job: str = "", part: int = 0, parts: int = 1,
+                                 height: int = 0):
+    """A screen of a page as the page editor drew it to print (PNG, the request's body): the `part`-th of `parts`, the
+    page `height` pixels tall in all, for the print job `job` (the print sheet's)."""
+    from . import printing
+    if not _doc_ok(doc):
+        return _bad("not a document id")
+    data = await request.body()
+    try:
+        await run_in_threadpool(printing.part, doc, page, job, part, parts, height, data)
+    except (printing.PrintError, ValueError, OSError) as ex:
+        return _bad(str(ex)[:300])
+    return {"ok": True}
 
 
 @app.post(API + "/library/{doc}/print-plan")
@@ -2079,7 +2096,7 @@ async def post_library_print_plan(doc: str, body: dict = Body(default={})):
         return _bad("not a document id")
     try:
         return await run_in_threadpool(printing.check_plan, doc, body.get("pages") or [], str(body.get("printer") or ""),
-                                       str(body.get("size") or "fill"))
+                                       str(body.get("size") or "fill"), str(body.get("job") or ""))
     except (printing.PrintError, ValueError, OSError) as ex:
         return _bad(str(ex)[:300])
 

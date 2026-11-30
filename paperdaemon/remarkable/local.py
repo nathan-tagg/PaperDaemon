@@ -823,6 +823,11 @@ def scene_of(doc, page_no, arrays=False, data=None, columns=False):
     # over the text -- and a save from the editor wrote it there.
     offs = R._anchor_offsets(doc, page_no, blocks)
     legacy_own = set(R.notes_own_layers(blocks))       # (his old layer, on a page from before his notes had an author)
+    try:                                              # THE AUTHORS HIS NOTES ARE WRITTEN UNDER (a print leaves them out)
+        from paperdaemon.pipeline.daemon import notes as _N
+        notes_by = sorted(set(_N._notes_of(R.author_table([b for b in blocks if b is not None]))) | {R.DAEMON_AUTHOR})
+    except Exception:
+        notes_by = [R.DAEMON_AUTHOR]
 
     def lines_in(group, out):
         dx, dy = offs.get(group.node_id, (0.0, 0.0))
@@ -867,7 +872,7 @@ def scene_of(doc, page_no, arrays=False, data=None, columns=False):
     lww = lambda v, d: (v.value if isinstance(v, LwwValue) else v) if v is not None else d
     if source:
         size = list(R.page_frame(doc, page_no))
-    return {"paperSize": size, "layers": layers, "text": text,
+    return {"paperSize": size, "layers": layers, "text": text, "notes": notes_by,
             "textVisible": bool(lww(getattr(info, "root_document_visible", None), True)),
             "templateVisible": bool(lww(getattr(info, "background_visible", None), True)),
             "template": page_template(doc, page_no), "source": source, "images": pictures_of(doc, page_no, data),
