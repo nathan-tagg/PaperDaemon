@@ -90,6 +90,21 @@ def page_deleted(p):
     return bool(d.get("value")) if isinstance(d, dict) else bool(d)
 
 
+def _page_of(name):
+    """The page a document's file belongs to ("<doc>/<page>.rm" or "<doc>/<page>/<picture>") -> (doc, page id), or
+    (doc, None) for the document's own files."""
+    doc, _, rest = name.partition("/")
+    if not rest:
+        return name.split(".")[0], None
+    pid = rest.split("/")[0]
+    return doc, (pid[:-3] if pid.endswith(".rm") else pid)
+
+
+def _deleted_pages(doc):
+    """The ids of the pages the mirror's page list of `doc` marks deleted."""
+    return {p.get("id") for p in (content(doc).get("cPages") or {}).get("pages") or [] if page_deleted(p)}
+
+
 def live_pages(c):
     """The pages a .content lists that are not deleted, in the app's order (by their keys), each as {id, redir?: {value}}.
 
@@ -636,11 +651,14 @@ def pull(token=None, progress=None, plan=None):
     # written every few seconds and when the pull stops for any reason, and the next pull carries on from there
     # instead of starting over and taking its own downloads for edits.
     last_save = time.time()
+    # A DOCUMENT MISSING FILES HERE is pulled again though the cloud's copy is unchanged: pages the tablet brought back
+    # after a delete (before 0.3.20 the push left their files listed in the cloud) showed in the window with no ink
+    missing = _missing_here(st)
     try:
         for line in lines:
             dhash, _, uuid, _, _ = line.split(":")
             docs[uuid] = dhash
-            if st["docs"].get(uuid) == dhash and not (catch_up and _is_template(uuid)):
+            if st["docs"].get(uuid) == dhash and not (catch_up and _is_template(uuid)) and uuid not in missing:
                 seen.update(k for k in st["files"] if k.split("/")[0].split(".")[0] == uuid)
                 continue                       # this document is untouched
             _pull_document(t, dhash, uuid, st, seen, got, progress)
@@ -663,17 +681,40 @@ def pull(token=None, progress=None, plan=None):
     return {"changed": True, "root": root, "generation": gen, "downloaded": got, "deleted": dropped}
 
 
+def _missing_here(st):
+    """The documents with a pulled file of a live page (or of the document itself) no longer in the mirror -> {uuid}.
+    A file of a page deleted here is meant to be gone."""
+    by_doc = {}
+    for name in st["files"]:
+        if not os.path.isfile(os.path.join(MIRROR, name.replace("/", os.sep))):
+            by_doc.setdefault(_page_of(name)[0], []).append(name)
+    out = set()
+    for uuid, names in by_doc.items():
+        dead = _deleted_pages(uuid) if os.path.exists(os.path.join(MIRROR, uuid + ".content")) else set()
+        if any(_page_of(n)[1] not in dead for n in names):
+            out.add(uuid)
+    return out
+
+
 def _pull_document(t, dhash, uuid, st, seen, got, progress):
     """One changed document's files into the mirror, each recorded in the state as it lands."""
     di = get_blob(t, dhash, uuid + ".docSchema").decode()
+    dead = None                                # the pages deleted here (read once, when a file is missing)
     for fl in di.splitlines()[1:]:
         fhash, _, name, _, _ = fl.split(":")
         if not name.endswith(WANT):
             continue
         seen.add(name)
-        if st["files"].get(name) == fhash:
-            continue                           # this file is untouched
         path = os.path.join(MIRROR, name.replace("/", os.sep))
+        # A FILE THAT WENT MISSING HERE comes down again: the state alone said it was here, and a page the tablet brought
+        # back after a delete showed in the window with no ink. Not a file of a page deleted here, still to go up.
+        if st["files"].get(name) == fhash:
+            if os.path.isfile(path):
+                continue                       # this file is untouched
+            if dead is None:
+                dead = _deleted_pages(uuid)
+            if _page_of(name)[1] in dead:
+                continue
         if os.path.isfile(path):
             with open(path, "rb") as f:
                 here = f.read()
@@ -961,6 +1002,15 @@ def push_doc(doc_uuid, dry_run=True, replace=None, only=False, progress=None):
             theirs.append(name)
             continue
         edits.append((name, cloud, h))
+    # A PAGE DELETED HERE TAKES ITS FILES OUT OF THE DOCUMENT, as the tablet's own delete does. A page list marking a page
+    # deleted while the document still lists its .rm and pictures is undone by the tablet: it brings the page back with
+    # a newer marker, and the page came back in the window with no ink (its files were gone here). Only with our page
+    # list going up: when the tablet's is the newer, its pages stand.
+    gone = []
+    if not only and any(n == doc_uuid + ".content" for n, _, _ in edits):
+        dead = _deleted_pages(doc_uuid)
+        gone = [(name, int(line.split(":")[4])) for name, line in sorted(indexed.items())
+                if name not in local and _page_of(name)[1] in dead]
     if not edits and not added:
         out = {"skipped": "the cloud already matches the mirror"}
         if theirs:
@@ -983,11 +1033,14 @@ def push_doc(doc_uuid, dry_run=True, replace=None, only=False, progress=None):
         nfiles.sort(key=lambda l: l.split(":")[2])
         delta += size
         blobs.append((data, name, None))
-    assert len(nfiles) == len(dfiles) + len(added), "the index grew by the wrong amount"
+    gone_names = {name for name, _ in gone}
+    nfiles = [l for l in nfiles if l.split(":")[2] not in gone_names]
+    delta -= sum(size for _, size in gone)
+    assert len(nfiles) == len(dfiles) + len(added) - len(gone), "the index grew by the wrong amount"
 
     ndi = "\n".join([dhead] + nfiles) + "\n"
     ndhash = index_hash([l.split(":")[0] for l in nfiles])
-    ndline = "%s:%s:%s:%s:%d" % (ndhash, dflags, doc_uuid, dcount, int(dsize) + delta)
+    ndline = "%s:%s:%s:%d:%d" % (ndhash, dflags, doc_uuid, len(nfiles), int(dsize) + delta)
     ndocs = [ndline if l is dline else l for l in tdocs]
     assert sum(a != b for a, b in zip(tdocs, ndocs)) == 1, "root: the wrong number of lines changed"
     ntree = "\n".join([troot] + ndocs) + "\n"
@@ -996,6 +1049,8 @@ def push_doc(doc_uuid, dry_run=True, replace=None, only=False, progress=None):
     plan = {"doc": doc_uuid[:8], "files": [n.split("/")[-1] for n, _, _ in edits],
             "new_files": [n.split("/")[-1] for n, _, _ in added],
             "root": "%s -> %s" % (root[:12], nrhash[:12]), "generation": gen}
+    if gone:
+        plan["removed"] = [n.split("/", 1)[1] for n, _ in gone]
     if theirs:
         plan["theirs"] = [n.split("/")[-1] for n in theirs]       # left to the next pull
     if dry_run:
@@ -1020,6 +1075,8 @@ def push_doc(doc_uuid, dry_run=True, replace=None, only=False, progress=None):
             stt["files"][name] = newhash
         for name, newhash, _ in added:
             stt["files"][name] = newhash
+        for name in gone_names:
+            stt["files"].pop(name, None)
         if not theirs:
             stt.update(root=nrhash, generation=json.loads(body)["generation"],
                        docs=dict(stt["docs"], **{doc_uuid: ndhash}))

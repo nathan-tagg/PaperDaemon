@@ -362,3 +362,43 @@ def test_template_documents_bring_their_drawing_once_the_mirror_keeps_them(cloud
     got = sync.pull()                                                 # this one: the root has not moved
     assert got["changed"] and json.loads((m / "tpl.template").read_text(encoding="utf-8"))["name"] == "Daily planner"
     assert sync.pull()["changed"] is False                            # once, then never again
+
+
+def test_a_page_deleted_here_leaves_the_clouds_document(cloud):
+    """12-14, the user: pages deleted in the Mirror came back. The push marked them deleted in the page list but left
+    their files in the cloud's list of the document, and the tablet brought them back. Now a page deleted here takes
+    its .rm and pictures out of the document's list, and the document's file count is the list's."""
+    notebook(cloud.mirror, "docd", ("p1", "p2"), picture=True)
+    sync.push_new_doc("docd", dry_run=False)
+    (cloud.mirror / "docd.content").write_text(json.dumps({"cPages": {"pages": [
+        {"id": "p1", "deleted": {"timestamp": "1:2", "value": 1}}, {"id": "p2"}]}}), encoding="utf-8")
+    for f in ("docd/p1.rm", "docd/p1/a.png"):
+        (cloud.mirror / f).unlink()
+    plan = sync.push_doc("docd", dry_run=False)
+    assert plan["root_put"] == 200 and sorted(plan["removed"]) == ["p1.rm", "p1/a.png"]
+    line = cloud.doc_line("docd").split(":")
+    names = [l.split(":")[2] for l in cloud.blobs[line[0]].decode().splitlines()[1:]]
+    assert "docd/p1.rm" not in names and "docd/p1/a.png" not in names and "docd/p2.rm" in names
+    assert int(line[3]) == len(names)
+    assert "docd/p1.rm" not in sync._state()["files"]
+
+
+def test_a_live_page_missing_here_comes_down_again_and_a_deleted_one_does_not(cloud):
+    """A page the tablet brought back showed with no ink: its file was gone here, and the pull took the state's word
+    that it was here. A file of a live page missing from the Mirror comes down again, even when the cloud's copy of the
+    document is unchanged; one of a page deleted here, still to go up, does not."""
+    notebook(cloud.mirror, "doce", ("p1", "p2", "p3"))
+    sync.push_new_doc("doce", dry_run=False)
+    sync.pull()
+    (cloud.mirror / "doce" / "p1.rm").unlink()
+    assert sync._missing_here(sync._state()) == {"doce"}
+    st = sync._state()
+    st["root"] = "older"                                       # (the library moved since: a pull runs)
+    sync._save_state(st)
+    sync.pull()
+    assert (cloud.mirror / "doce" / "p1.rm").read_bytes() == b"strokes of p1"
+    c = json.loads((cloud.mirror / "doce.content").read_text(encoding="utf-8"))
+    c["cPages"]["pages"][2]["deleted"] = {"timestamp": "1:2", "value": 1}
+    (cloud.mirror / "doce.content").write_text(json.dumps(c), encoding="utf-8")
+    (cloud.mirror / "doce" / "p3.rm").unlink()
+    assert sync._missing_here(sync._state()) == set()

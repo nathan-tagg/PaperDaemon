@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.20
+
+- Deleting pages in the Mirror now sticks. Before, the pages were marked deleted, but their files stayed listed in the notebook on reMarkable's cloud, so the tablet brought the pages back. A deleted page's files now leave the notebook, the way a delete on the tablet does.
+- Pages the tablet brought back that way showed up blank on your computer. Their ink comes down again with the next sync: in Tools, six of the nine pages that came back still have writing on the tablet.
+
 ## 0.3.19
 
 - No changes. This release only checks that updates install.
