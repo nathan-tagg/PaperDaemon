@@ -131,6 +131,20 @@ def shell_config(repo, update_key):
     loader = os.path.join(SHELL, "target", "release", "WebView2Loader.dll")
     host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True).stdout
     if "windows-gnu" in host:
+        # THE LOADER IS PUT THERE FIRST: Tauri checks its resources before it compiles, and only an earlier build left
+        # the loader in target/release -- a build after that folder was cleaned stopped at "resource path ... doesn't
+        # exist". It comes from the webview2-com-sys package the shell builds with (its build output, else the package)
+        if not os.path.isfile(loader):
+            import glob
+            cargo = os.environ.get("CARGO_HOME") or os.path.join(os.path.expanduser("~"), ".cargo")
+            found = (glob.glob(os.path.join(SHELL, "target", "release", "build", "webview2-com-sys-*", "out", "x64",
+                                            "WebView2Loader.dll"))
+                     + glob.glob(os.path.join(cargo, "registry", "src", "*", "webview2-com-sys-*", "x64",
+                                              "WebView2Loader.dll")))
+            if not found:
+                raise SystemExit("WebView2Loader.dll was not found in the webview2-com-sys package")
+            os.makedirs(os.path.dirname(loader), exist_ok=True)
+            shutil.copy2(max(found, key=os.path.getmtime), loader)
         resources[loader.replace("\\", "/")] = "WebView2Loader.dll"
     conf = {"bundle": {"resources": resources,
                        "createUpdaterArtifacts": bool(update_key)}}
